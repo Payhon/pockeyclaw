@@ -1,0 +1,39 @@
+#!/bin/bash
+# This script builds a release APK and installs it on a connected device
+# Note: In a monorepo, run this from the apps/native directory
+
+# Check if android directory exists
+if [ ! -d "./android" ]; then
+  echo "❌ Android directory not found!"
+  echo "💡 Run 'pnpm prebuild' first to generate native projects"
+  exit 1
+fi
+
+# Check if adb is installed
+if ! command -v adb &> /dev/null; then
+  echo "❌ adb command not found!"
+  echo "💡 Install Android SDK Platform Tools"
+  exit 1
+fi
+
+echo "🔨 Building release APK..."
+./android/gradlew assembleRelease -p ./android
+
+echo "🔍 Finding APK file..."
+APK_PATH=$(find ./android -type f -name "app-release.apk" | head -n 1)
+
+if [ -z "$APK_PATH" ]; then
+  echo "❌ APK file not found!"
+  exit 1
+fi
+
+echo "✅ APK found at: $APK_PATH"
+echo "📱 Installing APK on device..."
+adb install "$APK_PATH"
+
+if [ $? -eq 0 ]; then
+  echo "✅ APK installed successfully!"
+else
+  echo "❌ Failed to install APK"
+  exit 1
+fi

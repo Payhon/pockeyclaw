@@ -1,0 +1,44 @@
+{
+  "name": "@vibefast/backend",
+  "version": "1.0.0",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./services/*": "./src/services/*.ts",
+    "./types": "./src/types/index.ts"
+  },
+  "scripts": {
+    "setup": "node scripts/setup-cloud.mjs",
+    "secrets:push": "bash scripts/push-secrets.sh",
+    "secrets:list": "supabase secrets list --project-ref $SUPABASE_PROJECT_ID",
+    "db:generate-types": "node scripts/generate-types.mjs",
+    "db:push": "supabase db push --linked",
+    "db:diff": "supabase db diff --linked",
+    "db:reset": "supabase db reset --linked",
+    "link": "supabase link --project-ref $SUPABASE_PROJECT_ID",
+    "functions:deploy": "supabase functions deploy --project-ref $SUPABASE_PROJECT_ID",
+    "functions:deploy:chat": "supabase functions deploy chat-stream --project-ref $SUPABASE_PROJECT_ID",
+    "functions:deploy:image": "supabase functions deploy generate-image --project-ref $SUPABASE_PROJECT_ID",
+    "functions:deploy:analyze": "supabase functions deploy analyze-image --project-ref $SUPABASE_PROJECT_ID",
+    "functions:list": "supabase functions list --project-ref $SUPABASE_PROJECT_ID",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.49.0",
+    "ai": "^5.0.98",
+    "@ai-sdk/openai": "^2.0.71",
+    "@ai-sdk/google": "^2.0.40",
+    "zod": "^3.25.76",
+    "@noble/hashes": "^1.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.3.0",
+    "typescript": "^5.9.2",
+    "supabase": "^2.23.4",
+    "fast-check": "^3.23.2",
+    "vitest": "^3.2.4"
+  }
+}

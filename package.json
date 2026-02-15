@@ -1,0 +1,29 @@
+{
+  "name": "pockeyclaw",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*",
+    "services/*"
+  ],
+  "scripts": {
+    "dev": "turbo dev",
+    "build": "turbo build",
+    "check-types": "turbo check-types",
+    "test": "turbo test",
+    "lint": "turbo lint",
+    "dev:mobile": "turbo -F native dev",
+    "dev:mobile:clear": "turbo -F native dev:clear",
+    "mobile:start": "pnpm --filter native run start",
+    "mobile:ios": "pnpm --filter native run ios",
+    "mobile:android": "pnpm --filter native run android",
+    "mobile:doctor": "pnpm --filter native run doctor",
+    "dev:backend": "pnpm --filter @vibefast/backend setup",
+    "server-core:start": "cd services/server-core && go run ./cmd/server"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "turbo": "^2.5.4"
+  },
+  "packageManager": "pnpm@10.12.3"
+}

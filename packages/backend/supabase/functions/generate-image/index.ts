@@ -1,0 +1,291 @@
+/**
+ * Generate Image Edge Function
+ *
+ * Handles AI image generation with JWT authentication.
+ * Supports OpenAI (DALL-E 3) and Google Gemini providers.
+ *
+ * Requirements: 6.1, 6.2, 6.3, 6.4, 6.5
+ */
+
+import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
+import { createClient } from 'npm:@supabase/supabase-js@2';
+
+// CORS headers for browser requests
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers':
+    'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
+
+interface GenerateImageRequest {
+  prompt: string;
+  provider?: 'openai' | 'gemini';
+  model?: string;
+  size?: string;
+  quality?: 'standard' | 'hd';
+}
+
+interface GenerateImageResponse {
+  success: boolean;
+  imageUrl?: string;
+  imageDataUri?: string;
+  storageId?: string;
+  recordId?: string;
+  provider: string;
+  model: string;
+  error?: string;
+}
+
+Deno.serve(async (req: Request) => {
+  // Handle CORS preflight
+  if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders });
+  }
+
+  if (req.method !== 'POST') {
+    return new Response(JSON.stringify({ error: 'Method not allowed' }), {
+      status: 405,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  try {
+    // 6.1: Authenticate the request
+    const authHeader = req.headers.get('Authorization');
+    if (!authHeader) {
+      return new Response(JSON.stringify({ error: 'Missing authorization header' }), {
+        status: 401,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    const token = authHeader.replace('Bearer ', '');
+
+    // Create Supabase client with user's JWT
+    const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
+    const supabasePublishableKey = Deno.env.get('SUPABASE_ANON_KEY')!;
+    const supabaseSecretKey = Deno.env.get('SUPABASE_SECRET_KEY')!;
+
+    const supabase = createClient(supabaseUrl, supabasePublishableKey, {
+      global: { headers: { Authorization: `Bearer ${token}` } },
+    });
+
+    // Admin client for storage operations
+    const supabaseAdmin = createClient(supabaseUrl, supabaseSecretKey);
+
+    // Verify the user
+    const { data: { user }, error: authError } = await supabase.auth.getUser();
+    if (authError || !user) {
+      return new Response(JSON.stringify({ error: 'Invalid or expired token' }), {
+        status: 401,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    // Parse request body
+    const body: GenerateImageRequest = await req.json();
+    const { prompt, provider = 'openai', model, size = '1024x1024', quality = 'standard' } = body;
+
+    if (!prompt || prompt.trim().length === 0) {
+      return new Response(JSON.stringify({ error: 'Prompt is required' }), {
+        status: 400,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    let imageData: { url?: string; b64_json?: string } | null = null;
+    let usedProvider: string;
+    let usedModel: string;
+
+    if (provider === 'gemini') {
+      // 6.3: Generate with Gemini provider
+      const geminiApiKey = Deno.env.get('GEMINI_API_KEY');
+      if (!geminiApiKey) {
+        return new Response(JSON.stringify({ error: 'Gemini API not configured' }), {
+          status: 500,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      usedModel = model || 'gemini-2.0-flash-preview-image-generation';
+      usedProvider = 'gemini';
+
+      // Use Gemini's image generation API
+      const geminiResponse = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${usedModel}:generateContent?key=${geminiApiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [{ text: `Generate an image: ${prompt}` }],
+              },
+            ],
+            generationConfig: {
+              responseModalities: ['TEXT', 'IMAGE'],
+            },
+          }),
+        }
+      );
+
+      if (!geminiResponse.ok) {
+        const errorText = await geminiResponse.text();
+        console.error('Gemini API error:', errorText);
+        return new Response(
+          JSON.stringify({ error: 'Failed to generate image with Gemini' }),
+          {
+            status: 500,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          }
+        );
+      }
+
+      const geminiData = await geminiResponse.json();
+      
+      // Extract image from Gemini response
+      const parts = geminiData.candidates?.[0]?.content?.parts || [];
+      const imagePart = parts.find((p: any) => p.inlineData?.mimeType?.startsWith('image/'));
+      
+      if (imagePart?.inlineData) {
+        imageData = { b64_json: imagePart.inlineData.data };
+      } else {
+        return new Response(
+          JSON.stringify({ error: 'No image generated by Gemini' }),
+          {
+            status: 500,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          }
+        );
+      }
+    } else {
+      // 6.2: Generate with OpenAI provider (DALL-E 3)
+      const openaiApiKey = Deno.env.get('OPENAI_API_KEY');
+      if (!openaiApiKey) {
+        return new Response(JSON.stringify({ error: 'OpenAI API not configured' }), {
+          status: 500,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      usedModel = model || 'dall-e-3';
+      usedProvider = 'openai';
+
+      const openaiResponse = await fetch('https://api.openai.com/v1/images/generations', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${openaiApiKey}`,
+        },
+        body: JSON.stringify({
+          model: usedModel,
+          prompt,
+          n: 1,
+          size,
+          quality,
+          response_format: 'b64_json',
+        }),
+      });
+
+      if (!openaiResponse.ok) {
+        const errorData = await openaiResponse.json();
+        console.error('OpenAI API error:', errorData);
+        return new Response(
+          JSON.stringify({ error: errorData.error?.message || 'Failed to generate image' }),
+          {
+            status: 500,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          }
+        );
+      }
+
+      const openaiData = await openaiResponse.json();
+      imageData = openaiData.data?.[0];
+    }
+
+    if (!imageData) {
+      return new Response(JSON.stringify({ error: 'No image data received' }), {
+        status: 500,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    // 6.4: Store image in Supabase Storage and create generated_images record
+    let storageId: string | null = null;
+    let imageUrl: string | null = null;
+
+    if (imageData.b64_json) {
+      // Decode base64 and upload to storage
+      const imageBuffer = Uint8Array.from(atob(imageData.b64_json), (c) => c.charCodeAt(0));
+      const filename = `${user.id}/${crypto.randomUUID()}.png`;
+
+      const { data: uploadData, error: uploadError } = await supabaseAdmin.storage
+        .from('generated-images')
+        .upload(filename, imageBuffer, {
+          contentType: 'image/png',
+          upsert: false,
+        });
+
+      if (uploadError) {
+        console.error('Storage upload error:', uploadError);
+      } else {
+        storageId = uploadData.path;
+        
+        // Get signed URL for the image
+        const { data: signedUrlData } = await supabaseAdmin.storage
+          .from('generated-images')
+          .createSignedUrl(filename, 3600); // 1 hour expiry
+        
+        imageUrl = signedUrlData?.signedUrl || null;
+      }
+    } else if (imageData.url) {
+      imageUrl = imageData.url;
+    }
+
+    // Create generated_images record
+    const { data: record, error: recordError } = await supabase
+      .from('generated_images')
+      .insert({
+        user_id: user.id,
+        prompt,
+        image_url: imageUrl,
+        storage_id: storageId,
+        mime_type: 'image/png',
+        provider: usedProvider,
+        model: usedModel,
+      })
+      .select('id')
+      .single();
+
+    if (recordError) {
+      console.error('Error creating generated_images record:', recordError);
+    }
+
+    // 6.5: Return the image data URI and metadata
+    const response: GenerateImageResponse = {
+      success: true,
+      imageUrl: imageUrl || undefined,
+      imageDataUri: imageData.b64_json ? `data:image/png;base64,${imageData.b64_json}` : undefined,
+      storageId: storageId || undefined,
+      recordId: record?.id,
+      provider: usedProvider,
+      model: usedModel,
+    };
+
+    return new Response(JSON.stringify(response), {
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  } catch (error) {
+    console.error('Generate image error:', error);
+    return new Response(
+      JSON.stringify({
+        error: error instanceof Error ? error.message : 'Internal server error',
+      }),
+      {
+        status: 500,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      }
+    );
+  }
+});

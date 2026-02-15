@@ -1,0 +1,29 @@
+import { type ClassValue, clsx } from 'clsx';
+import { Linking } from 'react-native';
+import { twMerge } from 'tailwind-merge';
+import type { StoreApi, UseBoundStore } from 'zustand';
+
+export function cn(...inputs: ClassValue[]) {
+  return twMerge(clsx(inputs));
+}
+
+export function openLinkInBrowser(url: string) {
+  Linking.canOpenURL(url).then((canOpen) => canOpen && Linking.openURL(url));
+}
+
+type WithSelectors<S> = S extends { getState: () => infer T }
+  ? S & { use: { [K in keyof T]: () => T[K] } }
+  : never;
+
+export const createSelectors = <S extends UseBoundStore<StoreApi<object>>>(
+  _store: S,
+) => {
+  const store = _store as WithSelectors<typeof _store>;
+  store.use = {};
+  for (const k of Object.keys(store.getState())) {
+    (store.use as Record<string, () => unknown>)[k] = () =>
+      store((s) => s[k as keyof typeof s]);
+  }
+
+  return store;
+};
